@@ -2,7 +2,8 @@ name: Build xbdm.dll
 
 # Builds the debug monitor with the RXDK LLVM toolchain on every push and pull request,
 # checks the image (tools/check.py) and uploads xbdm.dll + xbdm.map as an artifact.
-# A v* tag also publishes them as a GitHub Release.
+# A push to main moves the rolling "latest" GitHub Release to that build; a v* tag
+# publishes a release of its own.
 #
 # The toolchain is the rolling "latest" release of Team-Resurgent/llvm-project. The network
 # stack sources, headers and SDK libraries come from the pinned external/RXDK-Libs submodule.
@@ -78,7 +79,9 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: |
+      github.event_name != 'pull_request' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -89,10 +92,19 @@ jobs:
           name: xbdm
           path: dist
 
-      - name: Create GitHub Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
-            --target "${GITHUB_SHA}" --title "RXDK-XBDM ${GITHUB_REF_NAME}" \
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            # One moving "latest" release: drop the old one and its tag, so that
+            # both are recreated on this commit.
+            tag=latest
+            gh release delete latest --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes || true
+          fi
+          gh release create "$tag" --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" --title "RXDK-XBDM $tag" \
             --generate-notes --latest dist/xbdm.dll dist/xbdm.map

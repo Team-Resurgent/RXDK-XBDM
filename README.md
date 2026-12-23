@@ -48,7 +48,7 @@ Paths can be overridden with environment variables:
 | `RXDK_LIBS_ROOT` | `external/RXDK-Libs`, then `../rxdk-libs` |
 | `RXDK_LIB_DIR` | `dist/lib` in RXDK-Libs if built there, otherwise its `sdk/lib` |
 
-GitHub Actions runs the same build on every push; `xbdm.dll` is attached to each run as an artifact.
+GitHub Actions runs the same build on every push. Each push to `main` updates the [latest release](https://github.com/Team-Resurgent/RXDK-XBDM/releases/latest) with `xbdm.dll` and its map.
 
 ## Install
 
