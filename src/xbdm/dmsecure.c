@@ -256,6 +256,8 @@ HRESULT HrDoAddUser(LPCSTR szUserName, PDMUSER pusrTemplate)
     if(NT_SUCCESS(st)) {
         memcpy(pusr, pusrTemplate, sizeof *pusr);
         NtClose(h);
+        /* Remember the new user */
+        WriteIniFile();
         hr = XBDM_NOERR;
     } else
         hr = E_OUTOFMEMORY;
@@ -297,6 +299,9 @@ HRESULT DmRemoveUser(LPCSTR szUserName)
         hr = XBDM_NOSUCHFILE;
 
     LeaveCriticalSection(&csUserList);
+
+    if(SUCCEEDED(hr))
+        WriteIniFile();
 
     return hr;
 }

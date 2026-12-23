@@ -18,9 +18,9 @@ RXDK-XBDM recompiles the Xbox debug monitor without Visual Studio, `cl.exe` or t
 
 ## Origins & attribution
 
-The debug monitor is **derived from Microsoft's original Xbox Development Kit source** (the leaked 4400-era `ntos\dm\xbdm` tree), recompiled against the RXDK clang/lld toolchain and adapted to build under it. The embedded network stack comes from the in-tree libxnet sources in [RXDK-Libs](https://github.com/Team-Resurgent/RXDK-Libs), built in its `XNET_BUILD_LIBM` (xbdm) configuration.
+The debug monitor is **derived from Microsoft's original Xbox Development Kit source** (the leaked `ntos\dm\xbdm` tree), recompiled against the RXDK clang/lld toolchain and adapted to build under it. The embedded network stack comes from the in-tree libxnet sources in [RXDK-Libs](https://github.com/Team-Resurgent/RXDK-Libs), built in its `XNET_BUILD_LIBM` (xbdm) configuration.
 
-Where the 4400 source is older than the shipped 5849 DLL, missing functionality is recovered by decompiling and disassembling the retail binary.
+Functionality missing from that source was recovered by disassembling the retail DLL.
 
 "Xbox" and all related names are trademarks of Microsoft Corporation. RXDK is an independent, non-commercial preservation and homebrew project; it is **not affiliated with, authorised by, or endorsed by Microsoft**. It is distributed under the GNU GPL v3 on a best-effort basis with no warranty.
 
@@ -61,7 +61,7 @@ src/xbdm/          Debug monitor sources (C) and i386/xbdm_asm.S (GAS Intel-synt
 src/xbdm/dmseh.c   DmpProtectedCall: replaces MSVC __try/__except, which the toolchain has no runtime for
 src/rtl/           Image helpers (ldrreloc, imagedir)
 src/compat/        Clang shims, C runtime declarations and the few kernel headers RXDK-Libs does not carry
-tools/             Version resource, post-link fix-ups and the image check
+tools/             Version resource, post-link fix-ups, the image check and `xbmovie.py`, which records a running title to an AVI or PNG frames
 external/RXDK-Libs Network stack sources, headers and SDK libraries (submodule)
 env.sh             Toolchain and library paths
 cc.sh / ccx.sh     Compile helpers for the monitor and the embedded net stack
@@ -72,5 +72,5 @@ build.sh           Full build
 ## Known gaps
 
 - `CPU: Interrupts` deliberately reports a correct rate; the retail monitor's figure is wrong.
-- The movie-capture commands and the x86 mnemonic tables are not ported.
+- The x86 mnemonic tables are not ported.
 - The report for a double fault (kernel stack overflow) is ported but has not been exercised on a kit.

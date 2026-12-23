@@ -65,6 +65,7 @@ void HandleCommand(int, LPCSTR);
 void InitNotifications();
 BOOL FNotifySock(SOCKET s);
 BOOL FConvertToNotifySock(SOCKET);
+void VClearNotificationHeartbeats(void);
 BOOL PrintSockLine(SOCKET s, LPCSTR sz);
 BOOL ReadSockLine(SOCKET s, char *sz, int cch);
 void FillSzFromWz(char *sz, int cch, WCHAR *wz, int cwch);
@@ -201,7 +202,7 @@ extern DMINIT5849 g_dmi5849;
  * the D3D debug-interface version. */
 typedef struct _DMGD5849 {
     DMGD d;
-    HRESULT (__stdcall *pfnD3DAccess)(DWORD dwOp, PVOID pv);
+    HRESULT (__cdecl *pfnD3DAccess)(DWORD dwOp, PVOID pv);
     DWORD dwD3DVersion;
     DWORD rgdwReserved[7];      /* the prebuilt reserves 16 dwords (0x45a640..0x45a680) for the D3D block */
 } DMGD5849;

@@ -1092,6 +1092,10 @@ NameErr:
 
     /* Now we wait for connections and answer what's there */
     for(;;) {
+        struct timeval tv;
+
+        tv.tv_sec = 300;
+        tv.tv_usec = 0;
         do {
             FD_ZERO(&fds);
             FD_ZERO(&fdsSend);
@@ -1106,7 +1110,9 @@ NameErr:
                         (CONN_BINSEND | CONN_MULTILINE) ? &fdsSend : &fds);
                 }
             }
-        } while(select(0, &fds, &fdsSend, NULL, NULL) <= 0);
+        } while(select(0, &fds, &fdsSend, NULL, &tv) <= 0);
+
+        VClearNotificationHeartbeats();
 
         /* Accept new connections */
         if(FD_ISSET(sockListen, &fds)) {
@@ -1353,7 +1359,9 @@ HRESULT HrSetDbgName(LPCSTR sz, LPSTR szResp, DWORD cchResp,
 HRESULT HrToggleGPUCounters(LPCSTR sz, LPSTR szResp, DWORD cchResp,
     PDM_CMDCONT pdmcc)
 {
-    HRESULT hr;
+    /* The prebuilt returns the command pointer itself (always a failure code)
+     * when neither keyword is given; the client sees a plain error 400. */
+    HRESULT hr = E_FAIL;
 
     if(PchGetParam(sz, "enable", FALSE))
         hr = DmEnableGPUCounter(TRUE);
@@ -3442,6 +3450,7 @@ HRESULT HrReboot(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
         return FALSE;
     icst = (PCST)pdmcc - rgcst;
     PrintSockLine(rgcst[icst].s, "200- OK");
+    Sleep(200);
 
     if(PchGetParam(sz, "stop", FALSE))
         dw |= DMBOOT_STOP;
@@ -3490,6 +3499,8 @@ HRESULT HrMagicReboot(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
 
     if(PchGetParam(sz, "debug", FALSE))
         dwFlags &= ~DMBOOT_NODEBUG;
+    if(PchGetParam(sz, "cold", FALSE))
+        dwFlags &= ~DMBOOT_WARM;
 
     if(!FFileNameToObName(szTitle, oszTitle, sizeof oszTitle / sizeof(OCHAR)))
         return XBDM_NOSUCHFILE;
@@ -3516,6 +3527,7 @@ HRESULT HrMagicReboot(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
             DmReboot(dwFlags);
         }
     }
+    DmGo();
     return HrFromStatus(st, E_FAIL);
 }
 
@@ -3546,6 +3558,8 @@ HRESULT HrGetPalette(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc);
 HRESULT HrGetD3DState(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc);
 HRESULT HrGetSurf(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc);
 HRESULT HrPbSnap(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc);
+HRESULT HrPSSnap(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc);
+HRESULT HrVSSnap(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc);
 HRESULT HrD3DOpcode(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc);
 HRESULT HrWalkMem(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc);
 HRESULT HrWriteFile(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc);
@@ -3996,304 +4010,6 @@ HRESULT HrScreenshot(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
     pdmcc->Buffer = DmAllocatePool(pdmcc->BufferSize);
     pdmcc->HandlingFunction = HrSendFrameData;
     pdmcc->BytesRemaining = pitch * height;
-    return XBDM_BINRESPONSE;
-}
-
-HRESULT HrSendPSSnapshotData(PDM_CMDCONT pdmcc, LPSTR szResponse, DWORD cchResponse)
-{
-    CCS *pccs = (CCS *)pdmcc->CustomData;
-
-    // end of data?
-    if (pdmcc->BytesRemaining <= 0)
-    {
-        pdmcc->Buffer = NULL;
-        *(g_dmgd.pdwOpcode) = PSSNAP_DONE;      // signal D3D to release buffer
-        return XBDM_ENDOFLIST;
-    }
-
-    pdmcc->DataSize = 32768;
-    pdmcc->BytesRemaining = 0;
-
-    return XBDM_NOERR;
-}
-
-HRESULT HrPSSnap(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
-{
-    CCS *pccs = (CCS *)pdmcc->CustomData;
-    DWORD dwX, dwY, dwOpcode;
-    struct
-    {
-        DWORD dwX;
-        DWORD dwY;
-        DWORD dwFlags;
-        DWORD dwMarker;
-    } args;
-    DWORD dwStart;
-
-    if(!FGetDwParam(sz, "x", &args.dwX))
-    {
-        strcpy(szResp, "Missing X parameter");
-        return E_FAIL;
-    }
-    if(!FGetDwParam(sz, "y", &args.dwY))
-    {
-        strcpy(szResp, "Missing Y parameter");
-        return E_FAIL;
-    }
-
-    if(!FGetDwParam(sz, "flags", &args.dwFlags))
-        args.dwFlags = 0;
-
-    if(!FGetDwParam(sz, "marker", &args.dwMarker))
-        args.dwMarker = 0;
-
-    if(*(g_dmgd.pdwOpcode))
-    {
-        sprintf(szResp, "D3D snapshot client in invalid state (%08x)", *(g_dmgd.pdwOpcode));
-        return E_FAIL;
-    }
-
-    // build opcode for D3D pixel shader snapshot
-    *(g_dmgd.ppSnapshotBuffer) = (BYTE *)(&args);
-    *(g_dmgd.pdwOpcode) = PSSNAP_REQUEST;
-
-    // wait for the opcode to change
-    dwStart = NtGetTickCount();
-    while(1)
-    {
-        dwOpcode = *(g_dmgd.pdwOpcode) & 0xff000000;
-        if((dwOpcode == PSSNAP_ACK) ||
-           (dwOpcode == PSSNAP_ERROR))
-            break;
-
-        Sleep(50);
-        if ( (NtGetTickCount() - dwStart) >= 2000 ) {
-            strcpy(szResp, "Opcode timeout:  Failed to receive acknowledge");
-            *(g_dmgd.pdwOpcode) = PSSNAP_IDLE;
-            return E_FAIL;
-        }
-    }
-
-    if(dwOpcode == PSSNAP_ERROR)
-    {
-        switch(*(g_dmgd.pdwOpcode) & 0x00ffffff)
-        {
-        case 1:
-            sprintf(szResp, "The Application is using an unsupported framebuffer format.  Only A8R8G8B8 is supported at this time.");
-            break;
-
-        case 2:
-            sprintf(szResp, "Debugger doesn't support an Xbox app using a Pure Device - Remove D3DCREATE_PUREDEVICE");
-            break;
-
-        case 3:
-            sprintf(szResp, "Debugger wasn't able to allocate memory.");
-            break;
-
-        default:
-            sprintf(szResp, "D3D snapshot client returned error %d",  *(g_dmgd.pdwOpcode) & 0x00ffffff);
-            break;
-        }
-
-        *(g_dmgd.pdwOpcode) = PSSNAP_IDLE;
-        return E_FAIL;
-    }
-
-    // Set up the transfer buffer
-    pdmcc->BufferSize = 32768;
-    pdmcc->Buffer = *(g_dmgd.ppSnapshotBuffer);
-    pdmcc->HandlingFunction = HrSendPSSnapshotData;
-    pdmcc->BytesRemaining = 32768;
-
-    return XBDM_BINRESPONSE;
-}
-
-HRESULT HrSendVSSnapshotData(PDM_CMDCONT pdmcc, LPSTR szResponse, DWORD cchResponse)
-{
-    CCS *pccs = (CCS *)pdmcc->CustomData;
-
-    // end of data?
-    if (pdmcc->BytesRemaining <= 0)
-    {
-        pdmcc->Buffer = NULL;
-        *(g_dmgd.pdwOpcode) = VSSNAP_DONE;      // signal D3D to release buffer
-        return XBDM_ENDOFLIST;
-    }
-
-    pdmcc->DataSize = 32768;
-    pdmcc->BytesRemaining = 0;
-
-    return XBDM_NOERR;
-}
-
-HRESULT HrVSSnap(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
-{
-    CCS *pccs = (CCS *)pdmcc->CustomData;
-    DWORD dwOpcode;
-    DWORD dwStart;
-    struct
-    {
-        DWORD dwFirst;
-        DWORD dwLast;
-        DWORD dwFlags;
-        DWORD dwMarker;
-    } args;
-
-    if(*(g_dmgd.pdwOpcode))
-    {
-        sprintf(szResp, "D3D snapshot client in invalid state (%08x)", *(g_dmgd.pdwOpcode));
-        return E_FAIL;
-    }
-
-    if(!FGetDwParam(sz, "first", &args.dwFirst))
-    {
-        strcpy(szResp, sz);
-        return E_FAIL;
-    }
-    if(!FGetDwParam(sz, "last", &args.dwLast))
-    {
-        strcpy(szResp, "Missing Last parameter");
-        return E_FAIL;
-    }
-    if(!FGetDwParam(sz, "flags", &args.dwFlags))
-        args.dwFlags = 0;
-
-    if(!FGetDwParam(sz, "marker", &args.dwMarker))
-        args.dwMarker = 0;
-
-    if(args.dwFlags & 0x08000000)
-    {
-        // xray sequence instead
-        *(g_dmgd.pdwOpcode) = XRAY_BEGINREQ;
-        *(g_dmgd.ppSnapshotBuffer) = (BYTE *)(&args);
-
-        // wait for the opcode to change
-        dwStart = NtGetTickCount();
-        while(1)
-        {
-            dwOpcode = *(g_dmgd.pdwOpcode) & 0xff000000;
-            if((dwOpcode == XRAY_BEGINACK) ||
-               (dwOpcode == XRAY_ERROR))
-                break;
-
-            Sleep(50);
-            if ( (NtGetTickCount() - dwStart) >= 2000 ) {
-                sprintf(szResp, "Opcode timeout:  Failed to receive acknowledge: %08x", dwOpcode);
-                *(g_dmgd.pdwOpcode) = XRAY_IDLE;
-                return E_FAIL;
-            }
-        }
-        if(dwOpcode == XRAY_ERROR)
-        {
-            switch(*(g_dmgd.pdwOpcode) & 0x00ffffff)
-            {
-            case 2:
-                sprintf(szResp, "Debugger doesn't support an Xbox app using a Pure Device - Remove D3DCREATE_PUREDEVICE");
-                break;
-
-            default:
-                sprintf(szResp, "D3D snapshot client returned error %d",  *(g_dmgd.pdwOpcode) & 0x00ffffff);
-                break;
-            }
-            *(g_dmgd.pdwOpcode) = XRAY_IDLE;
-            return E_FAIL;
-        }
-        *(g_dmgd.pdwOpcode) = XRAY_IDLE;
-        return XBDM_NOERR;
-    }
-    else
-    {
-        if(args.dwFlags & 0x04000000)
-        {
-            // end xray sequence instead
-            *(g_dmgd.pdwOpcode) = XRAY_ENDREQ;
-
-            // wait for the opcode to change
-            dwStart = NtGetTickCount();
-            while(1)
-            {
-                dwOpcode = *(g_dmgd.pdwOpcode) & 0xff000000;
-                if((dwOpcode == XRAY_ENDACK) ||
-                   (dwOpcode == XRAY_ERROR))
-                    break;
-
-                Sleep(50);
-                if ( (NtGetTickCount() - dwStart) >= 2000 ) {
-                    strcpy(szResp, "Opcode timeout:  Failed to receive acknowledge");
-                    *(g_dmgd.pdwOpcode) = VSSNAP_IDLE;
-                    return E_FAIL;
-                }
-            }
-
-            if(dwOpcode == XRAY_ERROR)
-            {
-                switch(*(g_dmgd.pdwOpcode) & 0x00ffffff)
-                {
-                case 2:
-                    sprintf(szResp, "Debugger doesn't support an Xbox app using a Pure Device - Remove D3DCREATE_PUREDEVICE");
-                    break;
-
-                default:
-                    sprintf(szResp, "D3D snapshot client returned error %d",  *(g_dmgd.pdwOpcode) & 0x00ffffff);
-                    break;
-                }
-                *(g_dmgd.pdwOpcode) = XRAY_IDLE;
-                return E_FAIL;
-            }
-            *(g_dmgd.pdwOpcode) = XRAY_IDLE;
-            return XBDM_NOERR;
-        }
-    }
-
-    // build opcode for D3D vertex shader snapshot
-    dwOpcode = VSSNAP_REQUEST;
-
-    *(g_dmgd.ppSnapshotBuffer) = (BYTE *)(&args);
-    *(g_dmgd.pdwOpcode) = dwOpcode;
-
-    // wait for the opcode to change
-    dwStart = NtGetTickCount();
-    while(1)
-    {
-        dwOpcode = *(g_dmgd.pdwOpcode) & 0xff000000;
-        if((dwOpcode == VSSNAP_ACK) ||
-           (dwOpcode == VSSNAP_ERROR))
-            break;
-
-        Sleep(50);
-        if ( (NtGetTickCount() - dwStart) >= 2000 ) {
-            strcpy(szResp, "Opcode timeout:  Failed to receive acknowledge");
-            *(g_dmgd.pdwOpcode) = VSSNAP_IDLE;
-            return E_FAIL;
-        }
-    }
-
-    if(dwOpcode == VSSNAP_ERROR)
-    {
-        switch(*(g_dmgd.pdwOpcode) & 0x00ffffff)
-        {
-        case 2:
-            sprintf(szResp, "Debugger doesn't support an Xbox app using a Pure Device - Remove D3DCREATE_PUREDEVICE");
-            break;
-
-        case 3:
-            sprintf(szResp, "Debugger wasn't able to allocate memory.");
-            break;
-
-        default:
-            sprintf(szResp, "D3D snapshot client returned error %d",  *(g_dmgd.pdwOpcode) & 0x00ffffff);
-            break;
-        }
-        *(g_dmgd.pdwOpcode) = VSSNAP_IDLE;
-        return E_FAIL;
-    }
-
-    // Set up the transfer buffer
-    pdmcc->BufferSize = 32768;
-    pdmcc->Buffer = *(g_dmgd.ppSnapshotBuffer);
-    pdmcc->HandlingFunction = HrSendVSSnapshotData;
-    pdmcc->BytesRemaining = 32768;
-
     return XBDM_BINRESPONSE;
 }
 
@@ -4799,7 +4515,7 @@ CHH rgchh[] = {
     { "stop", DMPL_PRIV_CONTROL, HrStop },
     { "stopon", DMPL_PRIV_CONTROL, HrStopon },
     { "suspend", DMPL_PRIV_CONTROL, HrSuspendThread },
-    { "sysfileupd", DMPL_PRIV_CONTROL, HrUpdateSystemFile },
+    { "sysfileupd", DMPL_PRIV_CONFIGURE, HrUpdateSystemFile },
     { "systime", 0, HrSystemTime },
     { "threadinfo", DMPL_PRIV_CONTROL, HrThreadInfo },
     { "threads", DMPL_PRIV_CONTROL, HrListThreads },

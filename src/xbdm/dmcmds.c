@@ -583,7 +583,7 @@ static VOID SignDeriveKey(DWORD dwKeyId, PUCHAR pbKey20)
 /* 0x41ffb4: compute the header signature, streaming the trailing content. */
 static BOOL SignComputeDigest(HANDLE hFile, DWORD dwKeyId, const DWORD *pHdr, PUCHAR pbDigest)
 {
-    UCHAR key[20], ctx[0x70], buf[0x200];
+    UCHAR key[20], ctx[0x74], buf[0x200];     /* the kernel SHA context is 0x74 bytes */
     IO_STATUS_BLOCK iosb;
     ULONG cb, cbChunk;
     NTSTATUS st;
@@ -931,7 +931,7 @@ HRESULT HrGetSurf(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
     DWORD rgop[10] = { 0x88000002, 0x88000004, 0x88000001, 0x88000003, 0x88000005,
                        0x88000006, 0x88000007, 0x88000008, 0x88000013, 0x88000014 };
     DWORD dwId, dwStart, surf[6], data, dwPut, i;
-    struct { DWORD Flags, Start, Length; } rgn;
+    struct { DWORD Flags, Start, Length, Unused[3]; } rgn;  /* D3D fills all 24 bytes */
     DWORD *pSurf;
     HRESULT hr;
 
@@ -1032,7 +1032,7 @@ fail:
     return 0x80004005;
 }
 
-/* "d3dopcode" 0x4110b8: drive the D3D debug state machine from the host */
+/* d3dopcode replies */
 static HRESULT __stdcall D3dOpcodeStream(PDM_CMDCONT pdmcc, LPSTR szResp, DWORD cchResp)
 {
     CCS *pccs = (CCS *)pdmcc->CustomData;      /* 0x41104a */
@@ -1041,7 +1041,7 @@ static HRESULT __stdcall D3dOpcodeStream(PDM_CMDCONT pdmcc, LPSTR szResp, DWORD 
         *g_dmgd.pdwOpcode = pccs->D3dOp.Opcode;
         return 0x82db0104;
     }
-    if (pccs->D3dOp.fFirst == 0) {
+    if (pccs->D3dOp.fFirst != 0) {
         sprintf((char *)pdmcc->Buffer, "size=%d", pdmcc->BytesRemaining);
         pdmcc->DataSize = 0xffffffff;
         pccs->D3dOp.fFirst = 0;
@@ -1071,6 +1071,261 @@ static HRESULT __stdcall D3dOpcodeBlock(PDM_CMDCONT pdmcc, LPSTR szResp, DWORD c
     return XBDM_NOERR;
 }
 
+/* ---- pixel/vertex shader snapshots, xray and movie capture ------------- */
+/* All of these drive the title's debug D3D through *pdwOpcode; the top byte is
+ * the state and the low 24 bits carry an error code. */
+#define SNAP_OP(dw)     ((dw) & 0xff000000)
+#define SNAP_ERR(dw)    ((dw) & 0x00ffffff)
+
+static const char szTimeoutDebug[] = "Opcode timeout:%08x  Xbox app is not responding.  This tool only works with debug versions of Xbox apps.";
+static const char szTimeout[] = "Opcode timeout:%08x  Xbox app is not responding.";
+static const char szBadState[] = "D3D snapshot client in invalid state (%08x)";
+static const char szMovieBusy[] = "This tool cannot be used while a movie capture is occurring.";
+static const char szNoMemory[] = "Debugger wasn't able to allocate memory.";
+
+static DWORD g_cbMovieFrame;            /* 0x450e04 */
+
+typedef struct {
+    DWORD dw0, dw1;                     /* pssnap: x, y; vssnap: first, last */
+    DWORD dwFlags;
+    DWORD dwMarker;
+} SNAPARGS;
+
+/* Poll until D3D acknowledges, fails or two seconds pass.  *pdwOp is the last state seen. */
+static BOOL FWaitSnapOp(DWORD dwAck, DWORD dwError, DWORD *pdwOp)
+{
+    DWORD dwStart = *KeTickCount;
+
+    for (;;) {
+        *pdwOp = SNAP_OP(*g_dmgd.pdwOpcode);
+        if (*pdwOp == dwAck || *pdwOp == dwError)
+            return TRUE;
+        Sleep(50);
+        if (*KeTickCount - dwStart >= 2000)
+            return FALSE;
+    }
+}
+
+static HRESULT HrSnapFail(void)
+{
+    *g_dmgd.pdwOpcode = 0;
+    return E_FAIL;
+}
+
+/* 0x4101c2: movie capture error replies */
+static HRESULT HrMovieError(LPSTR szResp)
+{
+    DWORD dwErr = SNAP_ERR(*g_dmgd.pdwOpcode);
+
+    if (dwErr == 3)
+        sprintf(szResp, "Movie capture client reports out of memory error.");
+    else if (dwErr == 4)
+        sprintf(szResp, "Movie capture client reports file open error.");
+    else
+        sprintf(szResp, "D3D movie capture client returned error %d", dwErr);
+    return HrSnapFail();
+}
+
+/* 0x4103bc / 0x410138: vssnap and xray error replies */
+static HRESULT HrVSSnapError(LPSTR szResp, BOOL fSnap)
+{
+    DWORD dwErr = SNAP_ERR(*g_dmgd.pdwOpcode);
+
+    if (dwErr == 2)
+        sprintf(szResp, "Debugger doesn't support an Xbox app using a Pure Device - Remove D3DCREATE_PUREDEVICE");
+    else if (dwErr == 3 && fSnap)
+        sprintf(szResp, szNoMemory);
+    else
+        sprintf(szResp, "D3D snapshot client returned error %d", dwErr);
+    return HrSnapFail();
+}
+
+/* The checks every snapshot does before it starts; TRUE when the client is idle. */
+static BOOL FSnapIdle(LPSTR szResp, BOOL fMovieCheck)
+{
+    if (fMovieCheck && g_dwMovieCapture != 0) {
+        sprintf(szResp, szMovieBusy);
+        return FALSE;
+    }
+    if (*g_dmgd.pdwOpcode != 0) {
+        sprintf(szResp, szBadState, *g_dmgd.pdwOpcode);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* Send one block from D3D's snapshot buffer, then hand it back with dwDoneOp. */
+static HRESULT HrSnapReply(PDM_CMDCONT pdmcc, DWORD cb, DWORD dwDoneOp)
+{
+    pdmcc->BufferSize = cb;
+    pdmcc->Buffer = *g_dmgd.ppSnapshotBuffer;
+    pdmcc->BytesRemaining = cb;
+    pdmcc->DataSize = cb;
+    pdmcc->HandlingFunction = D3dOpcodeBlock;
+    ((CCS *)pdmcc->CustomData)->D3dOp.Opcode = dwDoneOp;
+    return XBDM_BINRESPONSE;
+}
+
+/* "pssnap" 0x40fdd1 */
+HRESULT HrPSSnap(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
+{
+    SNAPARGS args;
+    DWORD dwOp;
+
+    if (!FGetDwParam(sz, "x", &args.dw0)) {
+        strcpy(szResp, "Missing X parameter");
+        return E_FAIL;
+    }
+    if (!FGetDwParam(sz, "y", &args.dw1)) {
+        strcpy(szResp, "Missing Y parameter");
+        return E_FAIL;
+    }
+    if (!FGetDwParam(sz, "flags", &args.dwFlags))
+        args.dwFlags = 0;
+    if (!FGetDwParam(sz, "marker", &args.dwMarker))
+        args.dwMarker = 0;
+    if (!FSnapIdle(szResp, TRUE))
+        return E_FAIL;
+
+    *g_dmgd.ppSnapshotBuffer = (PBYTE)&args;
+    *g_dmgd.pdwOpcode = 0x01000000;
+    if (!FWaitSnapOp(0x03000000, 0x04000000, &dwOp)) {
+        sprintf(szResp, szTimeoutDebug, dwOp);
+        return HrSnapFail();
+    }
+    if (dwOp == 0x03000000)
+        return HrSnapReply(pdmcc, 0x8000, 0x05000000);
+
+    switch (SNAP_ERR(*g_dmgd.pdwOpcode)) {
+    case 1:
+        sprintf(szResp, "The Application is using an unsupported framebuffer format.  Only A8R8G8B8 and X8R8G8B8 are supported.");
+        break;
+    case 2:
+        sprintf(szResp, "Debugger doesn't support an Xbox app using a Pure Device - Remove D3DCREATE_PUREDEVICE.");
+        break;
+    case 3:
+        sprintf(szResp, szNoMemory);
+        break;
+    case 5:
+        sprintf(szResp, "The specified pixel is outside the boundaries of the backbuffer.");
+        break;
+    default:
+        sprintf(szResp, "D3D snapshot client returned error %d.", SNAP_ERR(*g_dmgd.pdwOpcode));
+        break;
+    }
+    return HrSnapFail();
+}
+
+/* "vssnap" 0x40ff94: the top bits of flags select xray and movie-capture requests */
+HRESULT HrVSSnap(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
+{
+    SNAPARGS args;
+    DWORD dwOp, i, cb;
+
+    if (!FGetDwParam(sz, "first", &args.dw0)) {
+        strcpy(szResp, sz);
+        return E_FAIL;
+    }
+    if (!FGetDwParam(sz, "last", &args.dw1)) {
+        strcpy(szResp, "Missing Last parameter");
+        return E_FAIL;
+    }
+    if (!FGetDwParam(sz, "flags", &args.dwFlags))
+        args.dwFlags = 0;
+    if (!FGetDwParam(sz, "marker", &args.dwMarker))
+        args.dwMarker = 0;
+
+    switch (args.dwFlags & 0x7f000000) {
+    case 0x01000000:                    /* 0x4104a3: stop the movie capture */
+        *g_dmgd.pdwOpcode = 0x23000000;
+        if (!FWaitSnapOp(0x24000000, 0x25000000, &dwOp))
+            goto timeout;
+        if (dwOp == 0x25000000)
+            return HrMovieError(szResp);
+        *g_dmgd.pdwOpcode = 0;
+        g_dwMovieCapture = 0;
+        return XBDM_NOERR;
+
+    case 0x02000000:                    /* 0x4103d7: start a movie capture */
+        if (!FSnapIdle(szResp, FALSE))
+            return E_FAIL;
+        *g_dmgd.pdwOpcode = 0x21000000;
+        *g_dmgd.ppSnapshotBuffer = (PBYTE)&args;
+        if (!FWaitSnapOp(0x22000000, 0x25000000, &dwOp))
+            goto timeout;
+        if (dwOp == 0x25000000)
+            return HrMovieError(szResp);
+        *g_dmgd.pdwOpcode = 0;
+        g_dwMovieCapture = 1;
+        g_cbMovieFrame = ((DWORD *)*g_dmgd.ppSnapshotBuffer)[5];
+        return HrSnapReply(pdmcc, 0x28, 0);
+
+    case 0x04000000:                    /* 0x410338: end an xray sequence */
+        if (!FSnapIdle(szResp, TRUE))
+            return E_FAIL;
+        *g_dmgd.pdwOpcode = 0x13000000;
+        if (!FWaitSnapOp(0x14000000, 0x15000000, &dwOp))
+            goto timeoutdebug;
+        if (dwOp == 0x15000000)
+            return HrVSSnapError(szResp, FALSE);
+        *g_dmgd.pdwOpcode = 0;
+        return XBDM_NOERR;
+
+    case 0x08000000:                    /* 0x410266: begin an xray sequence */
+        if (!FSnapIdle(szResp, TRUE))
+            return E_FAIL;
+        *g_dmgd.pdwOpcode = 0x11000000;
+        *g_dmgd.ppSnapshotBuffer = (PBYTE)&args;
+        if (!FWaitSnapOp(0x12000000, 0x15000000, &dwOp))
+            goto timeoutdebug;
+        if (dwOp == 0x15000000)
+            return HrVSSnapError(szResp, FALSE);
+        *g_dmgd.pdwOpcode = 0;
+        return XBDM_NOERR;
+
+    case 0x10000000:                    /* 0x4101f5: fetch the next movie frame */
+        for (i = 0; *g_dmgd.pdwOpcode != 0x26000000; ) {
+            Sleep(1);
+            if (i++ >= 500) {
+                strcpy(szResp, "No response from Xbox");
+                return 0x82db000e;
+            }
+        }
+        cb = g_cbMovieFrame;
+        HrSnapReply(pdmcc, cb, 0);
+        *g_dmgd.pdwOpcode = 0x28000000;
+        return XBDM_BINRESPONSE;
+
+    case 0x20000000:                    /* 0x41015f */
+        *g_dmgd.pdwOpcode = 0x29000000;
+        if (!FWaitSnapOp(0x2a000000, 0x25000000, &dwOp))
+            goto timeout;
+        if (dwOp == 0x25000000)
+            return HrMovieError(szResp);
+        *g_dmgd.pdwOpcode = 0;
+        return XBDM_NOERR;
+    }
+
+    /* a plain vertex shader snapshot */
+    if (!FSnapIdle(szResp, TRUE))
+        return E_FAIL;
+    *g_dmgd.ppSnapshotBuffer = (PBYTE)&args;
+    *g_dmgd.pdwOpcode = 0x81000000;
+    if (!FWaitSnapOp(0x83000000, 0x84000000, &dwOp))
+        goto timeoutdebug;
+    if (dwOp == 0x84000000)
+        return HrVSSnapError(szResp, TRUE);
+    return HrSnapReply(pdmcc, 0x8000, 0x85000000);
+
+timeout:
+    sprintf(szResp, szTimeout, dwOp);
+    return HrSnapFail();
+timeoutdebug:
+    sprintf(szResp, szTimeoutDebug, dwOp);
+    return HrSnapFail();
+}
+
+/* "d3dopcode" 0x4110b8 */
 HRESULT HrD3DOpcode(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
 {
     CCS *pccs = (CCS *)pdmcc->CustomData;

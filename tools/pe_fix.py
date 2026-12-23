@@ -31,7 +31,6 @@ al = lambda x: (x + fa - 1) // fa * fa
 for p, name, vs, va, rs, ro, ch, data in secs:
     size = al(max(vs, rs))
     data = data + b'\0' * (size - len(data))
-    if name == '.text': ch |= 0x80000000    # IAT lives in .text and is patched at init
     if name not in ('.rsrc', '.reloc', '.edata') and (ch & 0x20 or ch & 0x40 or ch & 0x80):
         ch |= 0x08000000                          # NOT_PAGED
     struct.pack_into('<II', out, p + 16, size, pos)

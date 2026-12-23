@@ -40,6 +40,7 @@ struct {
 	ULONG ulAddr;
 	USHORT usPort;
 	DWORD dwFlags;
+	int isock;		/* index into rgsockNotify, or -1 */
 } rgnnPersist[MAX_NOTIFY_SOCKETS];
 
 PDFN g_pdfnFirst;
@@ -86,7 +87,8 @@ void InitNotifications()
 	KeGetCurrentPrcb()->DebugDoubleFault = CanDebugDF;
 }
 
-BOOL FAddNotifySock(SOCKET s)
+/* inn is the persistent entry this socket belongs to, or -1 if none */
+BOOL FAddNotifySock(SOCKET s, int inn)
 {
 	int isock;
 	int iPass;
@@ -96,6 +98,8 @@ BOOL FAddNotifySock(SOCKET s)
 		for(isock = 0; isock < MAX_NOTIFY_SOCKETS; ++isock) {
 			if(rgsockNotify[isock] == INVALID_SOCKET) {
 				rgsockNotify[isock] = s;
+				if(inn >= 0)
+					rgnnPersist[inn].isock = isock;
 				RtlLeaveCriticalSection(&csNotifySockList);
 				return TRUE;
 			}
@@ -111,7 +115,7 @@ BOOL FAddNotifySock(SOCKET s)
 
 BOOL FConvertToNotifySock(SOCKET s)
 {
-	BOOL fRet = FAddNotifySock(s);
+	BOOL fRet = FAddNotifySock(s, -1);
 	if(s) {
 		char sz[64];
 		PrintSockLine(s, "205- now a notification channel");
@@ -121,9 +125,54 @@ BOOL FConvertToNotifySock(SOCKET s)
 	return fRet;
 }
 
+/* Throw away whatever the peer has sent us on a notification socket.  Returns
+ * FALSE if the connection has gone away */
+BOOL FClearHeartbeats(int isock)
+{
+	ULONG cbAvail;
+	BYTE rgb[64];
+	BOOL fRet;
+
+	fRet = (0 == ioctlsocket(rgsockNotify[isock], FIONREAD, &cbAvail));
+	if(fRet && cbAvail > 0) {
+		do {
+			ULONG cb = min(cbAvail, sizeof rgb);
+
+			if(recv(rgsockNotify[isock], (char *)rgb, cb, 0) <= 0) {
+				fRet = FALSE;
+				break;
+			}
+			cbAvail -= cb;
+		} while(cbAvail);
+	}
+	return fRet;
+}
+
+/* Called from the command server to drain the notification sockets, no more
+ * than once every two minutes */
+void VClearNotificationHeartbeats(void)
+{
+	static DWORD dwLastClear;
+	DWORD dwNow = *KeTickCount;
+	int isock;
+
+	if(dwLastClear && (int)(dwNow - dwLastClear) < 120000)
+		return;
+	dwLastClear = dwNow;
+	KeEnterCriticalRegion();
+	RtlEnterCriticalSection(&csNotify);
+	for(isock = 0; isock < MAX_NOTIFY_SOCKETS; ++isock)
+		if(rgsockNotify[isock] != INVALID_SOCKET)
+			FClearHeartbeats(isock);
+	RtlLeaveCriticalSection(&csNotify);
+	KeLeaveCriticalRegion();
+}
+
 BOOL FPrintNotifySock(int isock, LPCSTR sz)
 {
-	BOOL fRet = PrintSockLine(rgsockNotify[isock], sz);
+	BOOL fRet = FClearHeartbeats(isock);
+	if(fRet)
+		fRet = PrintSockLine(rgsockNotify[isock], sz);
 	if(!fRet && rgsockNotify[isock] != INVALID_SOCKET) {
 		closesocket(rgsockNotify[isock]);
 		rgsockNotify[isock] = INVALID_SOCKET;
@@ -206,11 +255,20 @@ void UnNotifyAt(ULONG ulAddr, USHORT usPort)
 {
 	int inn;
 
+	RtlEnterCriticalSection(&csNotifySockList);
 	for(inn = 0; inn < MAX_NOTIFY_SOCKETS; ++inn) {
 		if(rgnnPersist[inn].ulAddr == ulAddr && rgnnPersist[inn].usPort ==
 				usPort)
+		{
 			rgnnPersist[inn].ulAddr = 0;
+			/* Drop the connection that goes with it */
+			if(rgnnPersist[inn].isock >= 0) {
+				closesocket(rgsockNotify[rgnnPersist[inn].isock]);
+				rgsockNotify[rgnnPersist[inn].isock] = INVALID_SOCKET;
+			}
+		}
 	}
+	RtlLeaveCriticalSection(&csNotifySockList);
 }
 
 BOOL FNotifyAt(ULONG ulAddr, USHORT usPort, DWORD dwFlags, BOOL fBatch)
@@ -230,11 +288,12 @@ BOOL FNotifyAt(ULONG ulAddr, USHORT usPort, DWORD dwFlags, BOOL fBatch)
 	rgnnPersist[inn].ulAddr = ulAddr;
 	rgnnPersist[inn].usPort = usPort;
 	rgnnPersist[inn].dwFlags = dwFlags;
+	rgnnPersist[inn].isock = -1;
 	RtlLeaveCriticalSection(&csNotifySockList);
 
 	if(!fBatch) {
 		SOCKET s = SockCreateNotify(ulAddr, usPort, FALSE);
-		if(INVALID_SOCKET == s || !FAddNotifySock(s)) {
+		if(INVALID_SOCKET == s || !FAddNotifySock(s, inn)) {
 			rgnnPersist[inn].ulAddr = 0;
 			if(INVALID_SOCKET != s)
 				closesocket(s);
@@ -367,7 +426,7 @@ void EnsurePersistentSockets(void)
 							closesocket(rgsock[isock]);
 							rgnnPersist[isock].ulAddr = 0;
 						} else {
-							FAddNotifySock(rgsock[isock]);
+							FAddNotifySock(rgsock[isock], isock);
 							if(rgnnPersist[isock].dwFlags & DM_DEBUGSESSION) {
 								g_fDebugging = TRUE;
 								fAllowKd = FALSE;

@@ -299,6 +299,10 @@ void DmslFromXsh(PXBEIMAGE_SECTION pxsh, PDMN_SECTIONLOAD pdmsl)
 	pdmsl->Size = pxsh->VirtualSize;
     pdmsl->Index = pxsh - XeImageHeader()->SectionHeaders;
 	pdmsl->Flags = pxsh->SectionReferenceCount ? DMN_SECFLAG_LOADED : 0;
+	if(pxsh->SectionFlags & XBEIMAGE_SECTION_WRITEABLE)
+		pdmsl->Flags |= DMN_SECFLAG_WRITEABLE;
+	if(!pxsh->SizeOfRawData)
+		pdmsl->Flags |= DMN_SECFLAG_UNINITIALIZED;
 }
 
 HRESULT DmWalkModuleSections(PDM_WALK_MODSECT *ppdmws, LPCSTR szModule,
@@ -360,6 +364,10 @@ HRESULT DmWalkModuleSections(PDM_WALK_MODSECT *ppdmws, LPCSTR szModule,
 				pdmsl->Size = pdmws->psh->Misc.VirtualSize;
 				pdmsl->Index = ++pdmws->ish;
 				pdmsl->Flags = 0;
+				if(pdmws->psh->Characteristics & IMAGE_SCN_MEM_WRITE)
+					pdmsl->Flags = DMN_SECFLAG_WRITEABLE;
+				if(pdmws->psh->Characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA)
+					pdmsl->Flags |= DMN_SECFLAG_UNINITIALIZED;
 				++pdmws->psh;
 				--pdmws->csh;
 				return XBDM_NOERR;

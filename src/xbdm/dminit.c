@@ -43,6 +43,43 @@ void LoadIniFile(void);
 void LoadPlugIns(void);
 void DmpNetReinit(void);
 
+/* 0x4094d4: write-protect our image, so that a title that scribbles over the
+ * debug monitor's code faults instead of corrupting it.  Everything is made
+ * read-only first, and then the pages that hold writable sections are opened
+ * up again. */
+static void ProtectTextPages(PVOID pvBase)
+{
+    ULONG ulBase = (ULONG)pvBase;
+    PIMAGE_NT_HEADERS pinh;
+    PIMAGE_SECTION_HEADER pish;
+    ULONG pgCur, pgLim;
+    ULONG csec;
+    KIRQL irql;
+
+#define PTE_OF(pg) ((volatile ULONG *)(0xC0000000 + (((pg) >> 10) & 0x3FFFFC)))
+#define PTE_PROT_MASK 0x21A     /* write, write-through, no-cache, guard */
+    irql = KeRaiseIrqlToDpcLevel();
+    ASSERT((ulBase & 0xFFF) == 0);
+    pinh = RtlImageNtHeader(pvBase);
+    pgLim = (ulBase + pinh->OptionalHeader.SizeOfImage + 0xFFF) & ~0xFFF;
+    for(pgCur = ulBase; pgCur < pgLim; pgCur += 0x1000)
+        *PTE_OF(pgCur) = (*PTE_OF(pgCur) & ~PTE_PROT_MASK) | 0x61;
+
+    pish = IMAGE_FIRST_SECTION(pinh);
+    for(csec = pinh->FileHeader.NumberOfSections; csec; --csec, ++pish) {
+        if(!(pish->Characteristics & IMAGE_SCN_MEM_WRITE))
+            continue;
+        pgCur = ulBase + pish->VirtualAddress;
+        pgLim = (pgCur + pish->Misc.VirtualSize + 0xFFF) & ~0xFFF;
+        for(pgCur &= ~0xFFF; pgCur < pgLim; pgCur += 0x1000)
+            *PTE_OF(pgCur) = (*PTE_OF(pgCur) & ~PTE_PROT_MASK) | 0x63;
+    }
+    __asm__ volatile("movl %%cr3, %%eax\n\tmovl %%eax, %%cr3" : : : "eax", "memory");
+    KeLowerIrql(irql);
+#undef PTE_PROT_MASK
+#undef PTE_OF
+}
+
 ULONG DmEntryPoint(PVOID pvXbdmBase, PDMINIT pdmi, ULONG unused)
 {
     WSADATA wsad;
@@ -67,6 +104,9 @@ ULONG DmEntryPoint(PVOID pvXbdmBase, PDMINIT pdmi, ULONG unused)
     /* Finish the process of fixing up our image */
     if(!FFixupXbdm(pvXbdmBase, pdmi))
         return STATUS_DRIVER_ENTRYPOINT_NOT_FOUND;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ProtectTextPages(pvXbdmBase);
 
     /* Set things up */
     if(!FInitThreadDebugData(PsGetCurrentThread()))
