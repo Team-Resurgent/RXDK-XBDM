@@ -1,0 +1,11 @@
+obj/
+out/
+scratchpad/
+# Local reverse-engineering notes and decompiler output; not for publication.
+analysis/
+# The retail DLL is Microsoft's and is never committed.
+*.dll
+*.pdb
+__pycache__/
+.vs/
+.vscode/
