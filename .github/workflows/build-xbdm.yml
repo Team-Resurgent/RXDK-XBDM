@@ -61,7 +61,6 @@ jobs:
           {
             echo '### xbdm.dll'
             echo ''
-            echo "- Version: \`$(tr -d '\r\n' < VERSION)\`"
             echo "- Size: $(stat -c%s out/xbdm.dll) bytes"
             echo "- SHA-256: \`$(sha256sum out/xbdm.dll | cut -d' ' -f1)\`"
             echo "- RXDK-Libs: \`$(git -C external/RXDK-Libs rev-parse --short HEAD)\`"
