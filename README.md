@@ -72,5 +72,3 @@ build.sh           Full build
 ## Known gaps
 
 - `CPU: Interrupts` deliberately reports a correct rate; the retail monitor's figure is wrong.
-- The x86 mnemonic tables are not ported.
-- The report for a double fault (kernel stack overflow) is ported but has not been exercised on a kit.
