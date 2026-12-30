@@ -11,7 +11,6 @@
 #include "xconfig.h"
 #include "av.h"
 #include "xlaunch.h"
-#undef DeleteFile
 #include "d3d8.h"
 
 void ShowIPAddress(ULONG);
@@ -1566,7 +1565,6 @@ HRESULT HrReceiveFileData(PDM_CMDCONT pdmcc, LPSTR szResponse,
     DWORD cchResponse)
 {
     CCS *pccs = (CCS *)pdmcc->CustomData;
-    FILE_DISPOSITION_INFORMATION fdi;
     IO_STATUS_BLOCK iosb;
 
     if(pdmcc->DataSize) {
@@ -1582,9 +1580,7 @@ HRESULT HrReceiveFileData(PDM_CMDCONT pdmcc, LPSTR szResponse,
          * the file */
         if(pdmcc->BytesRemaining) {
             pdmcc->BytesRemaining = 0;
-            fdi.DeleteFile = TRUE;
-            NtSetInformationFile(pccs->hFile, &iosb, &fdi, sizeof(fdi),
-                FileDispositionInformation);
+            DmpDeleteOnClose(pccs->hFile);
         }
     }
 
@@ -1599,9 +1595,7 @@ HRESULT HrReceiveFileData(PDM_CMDCONT pdmcc, LPSTR szResponse,
             if(!NT_SUCCESS(st)) {
                 /* If an error, try to delete the file and signal an error
                  * condition */
-                fdi.DeleteFile = TRUE;
-                NtSetInformationFile(pccs->hFile, &iosb, &fdi, sizeof(fdi),
-                    FileDispositionInformation);
+                DmpDeleteOnClose(pccs->hFile);
                 NtClose(pccs->hFile);
                 ++g_dwFileAccessCount;
                 pccs->hFile = NULL;
@@ -1636,7 +1630,6 @@ HRESULT HrReceiveFile(LPCSTR sz, LPSTR szResp, DWORD cchResp,
     CCS *pccs;
     IO_STATUS_BLOCK iosb;
     FILE_END_OF_FILE_INFORMATION feof;
-    FILE_DISPOSITION_INFORMATION fdi;
     HRESULT hr;
 
     if(!pdmcc)
@@ -1672,9 +1665,7 @@ HRESULT HrReceiveFile(LPCSTR sz, LPSTR szResp, DWORD cchResp,
             return XBDM_READYFORBIN;
         } else {
             /* Mark the file for deletion and close the file */
-            fdi.DeleteFile = TRUE;
-            NtSetInformationFile(pccs->hFile, &iosb, &fdi, sizeof(fdi),
-                FileDispositionInformation);
+            DmpDeleteOnClose(pccs->hFile);
             NtClose(pccs->hFile);
             ++g_dwFileAccessCount;
             pccs->hFile = NULL;
@@ -1970,7 +1961,6 @@ HRESULT HrDeleteFile(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
     NTSTATUS st;
     HANDLE h;
     IO_STATUS_BLOCK iosb;
-    FILE_DISPOSITION_INFORMATION fdi;
     char szName[MAX_OBJ_PATH+1];
     HRESULT hr;
     BOOL fIsDirectory;
@@ -1995,10 +1985,7 @@ HRESULT HrDeleteFile(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
         FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE :
         FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE);
     if(NT_SUCCESS(st)) {
-        RtlZeroMemory(&fdi, sizeof fdi);
-        fdi.DeleteFile = TRUE;
-        st = NtSetInformationFile(h, &iosb, &fdi, sizeof fdi,
-            FileDispositionInformation);
+        st = DmpDeleteOnClose(h);
         if(NT_SUCCESS(st))
             hr = XBDM_NOERR;
         else
@@ -2224,7 +2211,6 @@ HRESULT HrSetDefaultTitle(LPCSTR sz, LPSTR szResp, DWORD cchResp,
     char *pch;
     OBJECT_STRING ost;
     OBJECT_ATTRIBUTES oa;
-    FILE_DISPOSITION_INFORMATION fdi;
 
     // Make sure dashboard.xbx file isn't read-only
     InitializeObjectAttributes(&oa, &ostDash, OBJ_CASE_INSENSITIVE, NULL, NULL);
@@ -2245,10 +2231,7 @@ HRESULT HrSetDefaultTitle(LPCSTR sz, LPSTR szResp, DWORD cchResp,
         st = NtOpenFile(&h, DELETE | SYNCHRONIZE, &oa, &iosb, 0,
             FILE_SYNCHRONOUS_IO_NONALERT);
         if(NT_SUCCESS(st)) {
-            RtlZeroMemory(&fdi, sizeof fdi);
-            fdi.DeleteFile = TRUE;
-            st = NtSetInformationFile(h, &iosb, &fdi, sizeof fdi,
-                FileDispositionInformation);
+            st = DmpDeleteOnClose(h);
             hr = NT_SUCCESS(st) ? XBDM_NOERR : E_UNEXPECTED;
             NtClose(h);
         } else
@@ -2303,10 +2286,7 @@ HRESULT HrSetDefaultTitle(LPCSTR sz, LPSTR szResp, DWORD cchResp,
         if(!NT_SUCCESS(st)) {
             /* Can't write, so try to delete */
             hr = HrFromStatus(st, E_UNEXPECTED);
-            RtlZeroMemory(&fdi, sizeof fdi);
-            fdi.DeleteFile = TRUE;
-            st = NtSetInformationFile(h, &iosb, &fdi, sizeof fdi,
-                FileDispositionInformation);
+            st = DmpDeleteOnClose(h);
             hr = NT_SUCCESS(st) ? XBDM_NOERR : E_UNEXPECTED;
         } else
             hr = XBDM_NOERR;

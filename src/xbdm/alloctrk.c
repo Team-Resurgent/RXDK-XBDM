@@ -3,7 +3,6 @@
  * friends).  Behaviour reconstructed from xbdm.dll 5849.4.
  */
 #include "dmp.h"
-#undef DeleteFile
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -210,9 +209,7 @@ static HRESULT DmpMemTrackSave(LPCSTR szFile)
     }
     if (h != NULL) {
         if (!NT_SUCCESS(st)) {
-            FILE_DISPOSITION_INFORMATION fdi;
-            fdi.DeleteFile = TRUE;
-            NtSetInformationFile(h, &iosb, &fdi, sizeof fdi, FileDispositionInformation);
+            DmpDeleteOnClose(h);
         }
         NtClose(h);
     }

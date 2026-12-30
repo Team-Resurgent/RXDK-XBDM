@@ -339,3 +339,15 @@ FCreateFile(
     }
     return status;
 }
+
+/* Mark an open file or directory so that closing it deletes it.  The flag is
+ * passed as a plain BOOLEAN, which is all FILE_DISPOSITION_INFORMATION holds:
+ * winbase.h's DeleteFile macro would rename the structure's field. */
+NTSTATUS DmpDeleteOnClose(HANDLE h)
+{
+    IO_STATUS_BLOCK iosb;
+    BOOLEAN fDelete = TRUE;
+
+    return NtSetInformationFile(h, &iosb, &fDelete, sizeof fDelete,
+        FileDispositionInformation);
+}

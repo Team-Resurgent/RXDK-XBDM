@@ -73,6 +73,7 @@ BOOL ReadSockLine(SOCKET s, char *sz, int cch);
 void FillSzFromWz(char *sz, int cch, WCHAR *wz, int cwch);
 PLDR_DATA_TABLE_ENTRY PldteGetModule(LPCSTR sz, BOOL fMatchExt);
 void InitPool(void);
+NTSTATUS DmpDeleteOnClose(HANDLE h);
 void DmExFreePool(PVOID);
 void InitBreakpoints(void);
 BOOL FAddBreakpoint(BYTE *);

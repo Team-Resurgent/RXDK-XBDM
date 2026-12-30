@@ -13,7 +13,6 @@ Abstract:
 --*/
 
 #include "dmp.h"
-#undef DeleteFile
 
 NTSTATUS
 ReplaceFile(
@@ -69,7 +68,6 @@ ReplaceFile(
 HRESULT HrReceiveSystemFile(PDM_CMDCONT pdmcc, LPSTR szResponse, DWORD cchResponse)
 {
     CCS *pccs = (CCS *)pdmcc->CustomData;
-    FILE_DISPOSITION_INFORMATION fdi;
     IO_STATUS_BLOCK IoStatusBlock;
     NTSTATUS Status;
 
@@ -79,9 +77,7 @@ HRESULT HrReceiveSystemFile(PDM_CMDCONT pdmcc, LPSTR szResponse, DWORD cchRespon
         pdmcc->BytesRemaining -= pdmcc->DataSize;
     } else if (pdmcc->BytesRemaining) {
         DmFreePool(pccs->sysupd.FileBuffer);
-        fdi.DeleteFile = TRUE;
-        NtSetInformationFile(pccs->sysupd.FileHandle, &IoStatusBlock, &fdi,
-            sizeof(fdi), FileDispositionInformation);
+        DmpDeleteOnClose(pccs->sysupd.FileHandle);
         _snprintf(szResponse, cchResponse, "Unexpected data size");
         szResponse[cchResponse - 1] = 0;
         return E_UNEXPECTED;
@@ -99,9 +95,7 @@ HRESULT HrReceiveSystemFile(PDM_CMDCONT pdmcc, LPSTR szResponse, DWORD cchRespon
 
         if (!NT_SUCCESS(Status)) {
 cleanup:
-            fdi.DeleteFile = TRUE;
-            NtSetInformationFile(pccs->sysupd.FileHandle, &IoStatusBlock,
-                &fdi, sizeof(fdi), FileDispositionInformation);
+            DmpDeleteOnClose(pccs->sysupd.FileHandle);
             NtClose(pccs->sysupd.FileHandle);
             pccs->sysupd.FileHandle = NULL;
             _snprintf(szResponse, cchResponse, "File write error");

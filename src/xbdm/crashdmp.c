@@ -11,7 +11,6 @@
  */
 #include "dmp.h"
 #include <ntdddisk.h>
-#undef DeleteFile
 #include <stdio.h>
 #include <string.h>
 

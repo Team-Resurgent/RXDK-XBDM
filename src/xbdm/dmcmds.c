@@ -7,9 +7,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifdef DeleteFile
-#undef DeleteFile
-#endif
 #define NEW_BUF_SIZE 0x4000
 
 /* ---- state shared with the ini reader/writer --------------------------- */
@@ -195,7 +192,6 @@ HRESULT HrFileEof(LPCSTR sz, LPSTR szResp, DWORD cchResp, PDM_CMDCONT pdmcc)
 static HRESULT __stdcall WriteFileData(PDM_CMDCONT pdmcc, LPSTR szResp, DWORD cchResp)
 {
     CCS *pccs = (CCS *)pdmcc->CustomData;
-    FILE_DISPOSITION_INFORMATION fdi;
     IO_STATUS_BLOCK iosb;
     NTSTATUS st;
 
@@ -204,8 +200,7 @@ static HRESULT __stdcall WriteFileData(PDM_CMDCONT pdmcc, LPSTR szResp, DWORD cc
             goto write;
         pdmcc->BytesRemaining = 0;
         if (!pccs->fExisting) {
-            fdi.DeleteFile = TRUE;
-            NtSetInformationFile(pccs->hFile, &iosb, &fdi, sizeof fdi, FileDispositionInformation);
+            DmpDeleteOnClose(pccs->hFile);
         }
     } else {
         if (pccs->rgbBuf == NULL)
@@ -221,8 +216,7 @@ write:
         st = NtWriteFile(pccs->hFile, NULL, NULL, NULL, &iosb, pccs->rgbBuf, pccs->ib, NULL);
         if (!NT_SUCCESS(st)) {
             if (!pccs->fExisting) {
-                fdi.DeleteFile = TRUE;
-                NtSetInformationFile(pccs->hFile, &iosb, &fdi, sizeof fdi, FileDispositionInformation);
+                DmpDeleteOnClose(pccs->hFile);
             }
             NtClose(pccs->hFile);
             ++g_dwFileAccessCount;
