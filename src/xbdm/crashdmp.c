@@ -10,6 +10,7 @@
  * all of RAM straight to the disk with PIO, then resets the console.
  */
 #include "dmp.h"
+#include <ntdddisk.h>
 #undef DeleteFile
 #include <stdio.h>
 #include <string.h>
@@ -259,8 +260,10 @@ static char g_szPartition[] = "\\Device\\Harddisk0\\Partition0";
 static void CdOpenPartition(int iPart, PULONG out)
 {
     OBJECT_STRING os;
+    PARTITION_INFORMATION pi;
     NTSTATUS st;
 
+    out[1] = 0;
     g_szPartition[0x1b] = (char)('0' + iPart);
     os.Buffer = g_szPartition;
     os.Length = 0x1c;
@@ -269,7 +272,17 @@ static void CdOpenPartition(int iPart, PULONG out)
     if (!NT_SUCCESS(st)) {
         out[0] = 0;
     } else {
-        out[1] = *(PULONG)(*(PBYTE *)((PBYTE)out[0] + 0x18) + 0x14);
+        /*
+         * Ask the disk driver for the start instead of reading it out of the
+         * device extension (+0x14 in the 5849 monitor).  Kernels with large
+         * disk support (Cerbios) lay the extension out differently: there
+         * +0x14 is the high half of a 64-bit partition length, so it reads 0
+         * and the dump would overwrite the partition table in sector 0.
+         */
+        st = IoSynchronousDeviceIoControlRequest(IOCTL_DISK_GET_PARTITION_INFO,
+            (PDEVICE_OBJECT)out[0], NULL, 0, &pi, sizeof pi, NULL, FALSE);
+        if (NT_SUCCESS(st))
+            out[1] = (ULONG)(pi.StartingOffset.QuadPart >> 9);
         ObfDereferenceObject((PVOID)out[0]);
     }
 }
@@ -429,6 +442,13 @@ void InitCrashDump(void)
     *(PVOID *)(dump + 0x420) = g_dmi.LoadedModuleList;
     CdOpenPartition(3, (PULONG)(dump + CD_OFF_PART3));
     CdOpenPartition(4, (PULONG)(dump + CD_OFF_PART4));
+    /* Never dump to sector 0: without a known start for both dump partitions
+     * leave crash dumps off (DmpCrashDumpNow returns when there is no buffer). */
+    if (*(PULONG)(dump + CD_OFF_PART3 + 4) == 0 || *(PULONG)(dump + CD_OFF_PART4 + 4) == 0) {
+        g_pvCrashDump = NULL;
+        DmFreePool(dump);
+        return;
+    }
     irql = KeRaiseIrqlToDpcLevel();
     pte = (volatile ULONG *)(((((ULONG)dump) >> 10) & 0x3ffffc) + 0xc0000000UL);
     for (i = 0; i < 4; i++)
