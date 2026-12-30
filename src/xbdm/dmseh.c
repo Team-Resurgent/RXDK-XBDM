@@ -1,7 +1,7 @@
 /* Minimal structured-exception helper.  The original source used MSVC
  * __try/__except, which needs the CRT's __except_handler3 and the MSVC frame
  * layout.  RXDK's clang toolchain has no such runtime, so the three protected
- * regions are run through DmpProtectedCall (i386\xbdm_asm.S) instead. */
+ * regions are run through DmpProtectedCall (xbdm_asm.S) instead. */
 #include "dmp.h"
 
 typedef struct _DMPFRAME {

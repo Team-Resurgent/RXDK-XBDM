@@ -68,7 +68,7 @@ N="$RXDK_LIBS_ROOT/libs/libxnet"
     for f in "$N"/net/*.cpp "$N/lib/tcpipxsum.c"; do n=$(basename "$f"); printf 'compile_net\0%s\0-c\0-o\0obj/net/%s.o\0' "$f" "${n%.*}"; done
   fi
 } | xargs -0 -n 5 -P "$JOBS" bash -c '"$0" "$@"'
-"$CLANG" --target=i686-pc-windows-msvc -c src/xbdm/i386/xbdm_asm.S -o obj/xbdm_asm.o
+"$CLANG" --target=i686-pc-windows-msvc -c src/xbdm/xbdm_asm.S -o obj/xbdm_asm.o
 PY=${PYTHON:-python}
 
 # The version resource (VS_VERSION_INFO) as a .res, in place of rc.exe.
