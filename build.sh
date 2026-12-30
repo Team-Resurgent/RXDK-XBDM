@@ -63,7 +63,7 @@ mkdir -p obj/net out
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 N="$RXDK_LIBS_ROOT/libs/libxnet"
 {
-  for f in src/xbdm/*.c src/rtl/*.c; do printf 'compile_monitor\0%s\0-c\0-o\0obj/%s.o\0' "$f" "$(basename "$f" .c)"; done
+  for f in src/xbdm/*.c; do printf 'compile_monitor\0%s\0-c\0-o\0obj/%s.o\0' "$f" "$(basename "$f" .c)"; done
   if [ -z "$XNET_REF" ]; then
     for f in "$N"/net/*.cpp "$N/lib/tcpipxsum.c"; do n=$(basename "$f"); printf 'compile_net\0%s\0-c\0-o\0obj/net/%s.o\0' "$f" "${n%.*}"; done
   fi
