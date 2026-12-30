@@ -457,6 +457,32 @@ void ProcessDeferredNotifications(PDFN pdfn)
 	}
 }
 
+/* Append a notification to the deferred list */
+void QueueDfn(PDFN pdfn)
+{
+	ULONG ulFlags;
+
+	__asm__ volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(ulFlags) :: "memory");
+	*g_ppdfnNext = pdfn;
+	g_ppdfnNext = &pdfn->pdfnNext;
+	__asm__ volatile("pushl %0\n\tpopfl" :: "r"(ulFlags) : "memory", "cc");
+}
+
+/* Detach the deferred list with interrupts off, then deliver it with them on */
+void ProcessDfns(void)
+{
+	ULONG ulFlags;
+	PDFN pdfn;
+
+	__asm__ volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(ulFlags) :: "memory");
+	*g_ppdfnNext = NULL;
+	pdfn = g_pdfnFirst;
+	g_ppdfnNext = &g_pdfnFirst;
+	__asm__ volatile("sti" ::: "memory");
+	ProcessDeferredNotifications(pdfn);
+	__asm__ volatile("pushl %0\n\tpopfl" :: "r"(ulFlags) : "memory", "cc");
+}
+
 void SendDebugStrs(DWORD dwNotification, PDMN_DEBUGSTR pdmds)
 {
 	int isock;

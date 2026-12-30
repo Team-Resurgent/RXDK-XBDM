@@ -889,6 +889,21 @@ typedef struct _LIBODY {
 
 ULONG DmpProtectedCall(void (__stdcall *pfn)(PVOID), PVOID pvCtx, PVOID pfnFilter, PULONG pulCode);
 
+/* Call a debugger extension's entry point as (pfUnload, 0, 0).  ESP is put
+ * back afterwards, so an entry point with the wrong calling convention does no
+ * harm. */
+void CallDxtEntry(PVOID pfnEntry, BOOL *pfUnload)
+{
+	__asm__ volatile(
+		"movl %%esp, %%esi\n\t"
+		"pushl $0\n\t"
+		"pushl $0\n\t"
+		"pushl %%edx\n\t"
+		"call *%%eax\n\t"
+		"movl %%esi, %%esp"
+		: "+a"(pfnEntry), "+d"(pfUnload) :: "ecx", "esi", "memory", "cc");
+}
+
 static void __stdcall LoadImageBody(PVOID pv)
 {
 	LIBODY *plb = (LIBODY *)pv;

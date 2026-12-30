@@ -34,6 +34,48 @@ struct _HWBP {
 	WORD wSize;
 } rghwbp[4];
 
+/* Program hardware breakpoint ireg (0-3).  Interrupts are restored to their
+ * previous state on the way out.  In DR7 each register has two enable bits at
+ * 2 * ireg and four RW/LEN bits at 16 + 4 * ireg.  The 5849 xbdm.dll shifts the
+ * RW/LEN bits by 2 * ireg too, which is only right for register 0. */
+void SetDreg(int ireg, PVOID pv, BYTE bRw, BYTE bLen, BOOLEAN fEnable)
+{
+	ULONG ulFlags;
+	ULONG ulDr7;
+	int shiftEnable = ireg * 2;
+	int shiftType = 16 + ireg * 4;
+
+	__asm__ volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(ulFlags) :: "memory");
+	__asm__ volatile("movl %%dr7, %0" : "=r"(ulDr7));
+	ulDr7 &= ~((3UL << shiftEnable) | (0xfUL << shiftType));
+	__asm__ volatile("movl %0, %%dr7" :: "r"(ulDr7));
+	__asm__ volatile("movl %0, %%dr6" :: "r"(0UL));
+	if(fEnable) {
+		switch(ireg) {
+		case 0: __asm__ volatile("movl %0, %%dr0" :: "r"(pv)); break;
+		case 1: __asm__ volatile("movl %0, %%dr1" :: "r"(pv)); break;
+		case 2: __asm__ volatile("movl %0, %%dr2" :: "r"(pv)); break;
+		case 3: __asm__ volatile("movl %0, %%dr3" :: "r"(pv)); break;
+		default: __asm__ volatile("int3"); goto done;
+		}
+		__asm__ volatile("movl %%dr7, %0" : "=r"(ulDr7));
+		ulDr7 |= (3UL << shiftEnable) | ((ULONG)((bLen << 2) | bRw) << shiftType);
+		__asm__ volatile("movl %0, %%dr7" :: "r"(ulDr7));
+	}
+done:
+	__asm__ volatile("pushl %0\n\tpopfl" :: "r"(ulFlags) : "memory", "cc");
+}
+
+/* Set the debug status register and return what it held */
+ULONG __fastcall DwExchangeDr6(ULONG ulNew)
+{
+	ULONG ulOld;
+
+	__asm__ volatile("movl %%dr6, %0" : "=r"(ulOld));
+	__asm__ volatile("movl %0, %%dr6" :: "r"(ulNew));
+	return ulOld;
+}
+
 void InitBreakpoints(void)
 {
 	InitializeCriticalSection(&csBplScratch);
