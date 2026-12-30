@@ -37,9 +37,9 @@ compile_monitor() {
   local X="$RXDK_LIBS_ROOT/libs/libxapi" f=$1; shift
   "$CLANG" --target=i686-pc-windows-msvc -march=pentium3 -mno-sse -mno-mmx -fms-extensions -fms-compatibility -fno-builtin -ffreestanding -w \
    -D_X86_=1 -Di386=1 -DSTD_CALL -D_INTEGRAL_MAX_BITS=64 -DDEVKIT -DDEVL=1 -DFASTCALL=__fastcall \
-   -include src/compat/crt/stddef.h -include src/compat/dmcompat.h -Xclang -fdefault-calling-conv=stdcall \
+   -include src/compat/crt/stddef.h -Xclang -fdefault-calling-conv=stdcall \
    -D_XBOX -DXBOX -DNTOS_KERNEL_RUNTIME=1 -DWIN32=100 -D_WIN32_WINNT=0x0500 -DWINVER=0x0500 \
-   -I src/xbdm -I src/compat/crt -I src/compat/nt \
+   -I src/xbdm -I src/compat/crt \
    -I "$X/support/inc/ntos" -I "$X/support/inc" -I "$X/support/crypto" -I "$X/internal" -I "$X/nt" \
    -I "$RXDK_LIBS_ROOT/shared/include" -I "$X/rtl" -I "$X/rtl/i386" \
    -Wno-incompatible-pointer-types -Wno-incompatible-function-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration -ferror-limit=15 "$f" "$@"
@@ -50,8 +50,8 @@ compile_net() {
   local R="$RXDK_LIBS_ROOT" f=$1 std; shift
   case $f in *.cpp) std="-std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -x c++";; *) std="-std=c17";; esac
   "$CLANG" --target=i686-pc-windows-msvc -march=pentium3 -mno-sse -mno-mmx $std -DXNET_BUILD_LIBM=1 $([ -z "$XNET_LEGACY" ] && echo -DXNET_FEATURE_IPCFG) ${XNET_TRACE:+-DXNET_FEATURE_TRACE} ${XNET_CHECKED:+-DDBG=1} ${XNET_STATS:+-DXNET_FEATURE_STATS} ${XNET_ASSERT:+-DXNET_FEATURE_ASSERT -fmacro-prefix-map=$(cygpath -m "$R" 2>/dev/null || echo "$R")/libs/libxnet/net/=d:\\xbox-dec03\\private\\ntos\\net\\} -ffreestanding -fno-stack-protector -fdata-sections -ffunction-sections -nostdinc -fms-extensions -fms-compatibility -fasm-blocks -fno-operator-names -fno-sanitize=undefined -fno-builtin -mno-stack-arg-probe -fwrapv -Wno-everything -D_XAPI_ -Xclang -fdefault-calling-conv=stdcall \
-   -include "$R/libs/libxnet/site/cdecl_libc.h" -include picolibc.h -include "$R/libs/libxapi/site/profile.h" -include src/compat/bridge_xnetm.h \
-   -I src/compat/override -I "$R/libs/libxnet/net" -I "$R/libs/libxnet/inc" -I "$R/libs/libxnet/lib" -I "$R/libs/libxnet/site" -I "$R/shared/include" -I "$R/libs/libxapi/internal" -I "$R/libs/libxapi/internal/shims" -I "$R/libs/libxapi/support/inc" -I "$R/libs/libxapi/support/inc/ntos" -I "$R/libs/libxapi/nt" -I "$R/libs/libxapi/rtl/inc" -I "$R/libs/libxapi/port" -I "$R/libs/libxapi/site" -I "$R/build/generated" -I "$R/vendor/picolibc/libc/include" -I "$R/vendor/picolibc/libc/machine/x86" \
+   -include "$R/libs/libxnet/site/cdecl_libc.h" -include picolibc.h -include "$R/libs/libxapi/site/profile.h" -include "$R/libs/libxnet/site/bridge_xnet.h" \
+   -I "$R/libs/libxnet/net" -I "$R/libs/libxnet/inc" -I "$R/libs/libxnet/lib" -I "$R/libs/libxnet/site" -I "$R/shared/include" -I "$R/libs/libxapi/internal" -I "$R/libs/libxapi/internal/shims" -I "$R/libs/libxapi/support/inc" -I "$R/libs/libxapi/support/inc/ntos" -I "$R/libs/libxapi/nt" -I "$R/libs/libxapi/rtl/inc" -I "$R/libs/libxapi/port" -I "$R/libs/libxapi/site" -I "$R/build/generated" -I "$R/vendor/picolibc/libc/include" -I "$R/vendor/picolibc/libc/machine/x86" \
    -isystem "$CLANG_RES/include" -ferror-limit=10 "$f" "$@"
 }
 export -f compile_monitor compile_net

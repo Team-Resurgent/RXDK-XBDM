@@ -9,7 +9,7 @@
 #include <ntrtl.h>
 #include "ntos.h"
 #include "ldr.h"
-#include "mi.h"
+#include "mmpriv.h"
 #include <xbeimage.h>
 #include <xprofp.h>
 #include "dm.h"
@@ -21,7 +21,8 @@
 #include <winsockx.h>
 #include <stdio.h>
 #include <xbdm.h>
-#include <xbdmp.h>
+#define DMN_MODFLAG_PEHEADER 0x8000
+#define DMCOUNT_SYNCCD 0x00100000
 /* 5849 has two more notification types than the header we build with.  The
  * handler tables in DMN_SESSION are sized by DM_NOTIFYMAX, so this matters. */
 #define DM_STACKTRACE 19
