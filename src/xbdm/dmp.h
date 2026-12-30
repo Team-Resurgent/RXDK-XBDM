@@ -18,6 +18,7 @@
 #include <nturtl.h>
 #undef _XAPI_
 #include <windows.h>
+#include <xdk_compat.h>   /* _stricmp, _snprintf and friends */
 #include <winsockx.h>
 #include <stdio.h>
 #include <xbdm.h>
