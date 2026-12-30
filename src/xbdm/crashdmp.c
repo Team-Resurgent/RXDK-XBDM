@@ -319,6 +319,8 @@ static void CdConsumePreviousDump(void)
     OBJECT_ATTRIBUTES oa;
 
     CdOpenPartition(0, part);
+    if (part[0] == 0)
+        return;
     off.QuadPart = 0x800;
     st = IoSynchronousFsdRequest(IRP_MJ_READ, (PDEVICE_OBJECT)part[0], hdr, 0x200, &off);
     if (!NT_SUCCESS(st))
@@ -349,9 +351,13 @@ static void CdConsumePreviousDump(void)
     iosb[0].Status = 0;
     iosb[1].Status = 0;
 
+    CdOpenPartition(iPart, part);
+    if (part[0] == 0) {
+        DmFreePool(tmp);
+        return;
+    }
     HalWriteSMBusValue(0x20, 8, FALSE, 0x4c);
     HalWriteSMBusValue(0x20, 7, FALSE, 1);
-    CdOpenPartition(iPart, part);
 
     cbAlloc.QuadPart = 0x8002000;
     st = FCreateFile(&h, 0x40010000, "e:\\crashdump.xdmp", &cbAlloc, 0, 0, 5, 0);
@@ -445,6 +451,7 @@ void InitCrashDump(void)
     /* Never dump to sector 0: without a known start for both dump partitions
      * leave crash dumps off (DmpCrashDumpNow returns when there is no buffer). */
     if (*(PULONG)(dump + CD_OFF_PART3 + 4) == 0 || *(PULONG)(dump + CD_OFF_PART4 + 4) == 0) {
+        DbgPrint("xbdm: no start sector for a dump partition, crash dumps are off\n");
         g_pvCrashDump = NULL;
         DmFreePool(dump);
         return;
